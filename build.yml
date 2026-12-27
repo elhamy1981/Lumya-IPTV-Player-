@@ -1,0 +1,32 @@
+name: Build Lumio TV
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build LumioTV.wgt
+        run: |
+          rm -rf app && mkdir app
+          unzip -q LumioTV.zip -d app
+          test -f app/config.xml || { echo "config.xml must be at the top of LumioTV.zip"; exit 1; }
+          python3 -c "import re;s=open('app/config.xml').read();assert re.search(r' package=\"[0-9A-Za-z]{10}\"',s),'package ID must be 10 letters/digits'"
+          for f in app/js/*.js; do node --check "$f"; done
+          rm -f LumioTV.wgt
+          (cd app && zip -q -r -X ../LumioTV.wgt .)
+          unzip -t LumioTV.wgt
+      - name: Publish download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="v$(python3 -c "import xml.etree.ElementTree as E;print(E.parse('app/config.xml').getroot().get('version'))")"
+          gh release view "$V" >/dev/null 2>&1 || gh release create "$V" --title "Lumio TV $V" --notes "Install LumioTV.wgt on the TV."
+          gh release upload "$V" LumioTV.wgt --clobber
