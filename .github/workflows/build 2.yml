@@ -1,0 +1,48 @@
+name: Build Lumio TV
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build LumioTV.wgt
+        run: |
+          echo "Files in this repository:"; git ls-files || true
+          rm -rf app /tmp/x && mkdir -p /tmp/x
+          CFG=""
+          # 1) LumioTV.zip, or any other zip that holds the app, in any folder
+          while IFS= read -r Z; do
+            rm -rf /tmp/x && mkdir -p /tmp/x
+            unzip -q "$Z" -d /tmp/x || continue
+            CFG=$(find /tmp/x -name config.xml -not -path "*/__MACOSX/*" | head -n 1)
+            if [ -n "$CFG" ]; then echo "Using $Z"; break; fi
+          done < <(find . -iname "LumioTV.zip" -not -path "./.git/*"; find . -iname "*.zip" -not -iname "LumioTV.zip" -not -path "./.git/*")
+          # 2) or the app files uploaded without a zip
+          if [ -z "$CFG" ]; then CFG=$(find . -name config.xml -not -path "./.git/*" | head -n 1); fi
+          if [ -z "$CFG" ]; then echo "::error::App not found. Upload LumioTV.zip to this repository."; exit 1; fi
+          SRC=$(dirname "$CFG")
+          mkdir app
+          for p in config.xml index.html icon.png css js; do
+            test -e "$SRC/$p" || { echo "::error::$p is missing from the app files"; exit 1; }
+            cp -r "$SRC/$p" app/
+          done
+          python3 -c "import re;s=open('app/config.xml').read();assert re.search(r' package=\"[0-9A-Za-z]{10}\"',s),'package ID must be 10 letters/digits'"
+          for f in app/js/*.js; do node --check "$f"; done
+          rm -f LumioTV.wgt
+          (cd app && zip -q -r -X ../LumioTV.wgt .)
+          unzip -t LumioTV.wgt
+      - name: Publish download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="v$(python3 -c "import xml.etree.ElementTree as E;print(E.parse('app/config.xml').getroot().get('version'))")"
+          gh release view "$V" >/dev/null 2>&1 || gh release create "$V" --title "Lumio TV $V" --notes "Install LumioTV.wgt on the TV."
+          gh release upload "$V" LumioTV.wgt --clobber
